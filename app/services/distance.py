@@ -3,7 +3,6 @@ import httpx
 
 from fastapi import HTTPException, status
 
-
 async def calculate_road_distance( base_address: dict , household_address: dict ) -> float:
 
     api_key = os.getenv("GOOGLE_MAPS_API_KEY")

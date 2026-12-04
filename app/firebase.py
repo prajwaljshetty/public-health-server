@@ -21,7 +21,6 @@ if service_account_json:
 
     cred = credentials.Certificate(service_account_info)
 else:
-    # Local development fallback. This file is intentionally gitignored.
     service_account_path = Path(
         os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH", "serviceAccountKey.json")
     )

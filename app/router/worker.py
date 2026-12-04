@@ -29,9 +29,11 @@ from app.models.worker import (
     WorkerLogin,
     PickupCollectionConfirmation
 )
+from app.models.coordinate import Coordinate
+from app.models.notification import DeviceRegistration
 
 # Authentication :
-from app.auth import (
+from app.services.auth import (
     create_access_token,
     create_refresh_token,
     get_current_user,
@@ -40,12 +42,12 @@ from app.auth import (
 )
 
 # Password :
-from app.hasher import (
+from app.services.hasher import (
     verify_password,
 )
 
 # Point Calculation :
-from app.points import calculate_point
+from app.services.points import calculate_point
 
 router = APIRouter()
 
@@ -1003,3 +1005,145 @@ async def pickup_stream(websocket: WebSocket):
 
         if listener is not None:
             await asyncio.to_thread(listener.close)
+
+# Logger :
+@router.post("/log-coordinates")
+def log_coordinates(
+    coordinates: Coordinate,
+    payload: dict = Depends(get_current_user)
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("workers").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "worker"
+        or user_data.get("role") != "worker"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    logged_at = datetime.now(timezone.utc).isoformat()
+
+    log_reference = realtime_db.reference(
+        f"workers/{user_id}/location_tracking"
+    )
+
+    log_reference.set({
+        "coordinates": {
+            "latitude": coordinates.latitude,
+            "longitude": coordinates.longitude
+        },
+        "last_logged_at": logged_at
+    })
+
+    return {
+        "status": True,
+        "message": "COORDINATES_UPDATED",
+        "last_logged_at": logged_at
+    }
+
+# Notifications
+@router.post("/notifications/register-device")
+def notifications_register_device(
+    request: DeviceRegistration,
+    payload: dict = Depends(get_current_user),
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("workers").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "worker"
+        or user_data.get("role") != "worker"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    worker_ref = realtime_db.reference(
+        f"workers/{user_id}"
+    )
+
+    device_ref = worker_ref.child("devices").child(
+        request.device_id
+    )
+
+    device_ref.update({
+        "fcm_token": request.fcm_token,
+        "platform": request.platform,
+        "is_active": True,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    return {
+    "status": True,
+    "message": "Device registered successfully",
+    "device_id": request.device_id,
+}
+
+@router.delete("/notifications/unregister-device")
+def notifications_unregister_device(
+    device_id: str,
+    payload: dict = Depends(get_current_user),
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("workers").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "worker"
+        or user_data.get("role") != "worker"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    worker_ref = realtime_db.reference(
+        f"workers/{user_id}"
+    )
+
+    device_ref = worker_ref.child("devices").child(device_id)
+
+    if device_ref.get() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="DEVICE_NOT_FOUND"
+        )
+
+    device_ref.delete()
+
+    return {
+        "status": True,
+        "message": "DEVICE_UNREGISTERED",
+        "device_id": device_id,
+    }
+

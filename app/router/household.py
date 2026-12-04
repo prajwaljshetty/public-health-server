@@ -23,7 +23,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from app.firebase import firestore_db, realtime_db
 
 # Authentication :
-from app.auth import (
+from app.services.auth import (
     create_access_token,
     create_refresh_token,
     validate_token,
@@ -32,7 +32,7 @@ from app.auth import (
 )
 
 # Password :
-from app.hasher import hash_password, verify_password
+from app.services.hasher import hash_password, verify_password
 
 # Models :
 from app.models.household import (
@@ -40,6 +40,15 @@ from app.models.household import (
     HouseholdLogin,
     HouseholdRequestData,
     RegisterCode,
+)
+from app.models.notification import DeviceRegistration
+
+# Notification :
+from app.services.notification import (
+    create_household_notification ,
+    get_unread_notifications,
+    get_read_notifications,
+    mark_notification_as_read
 )
 
 router = APIRouter()
@@ -199,7 +208,7 @@ def get_data(payload: dict = Depends(get_current_user)):
         },
     }
 
-# Pickuo :
+# Pickup :
 @router.post("/pickup/request")
 def request_pickup(
     household_request_data: HouseholdRequestData,
@@ -289,7 +298,24 @@ def request_pickup(
             f"audit/requested/{pickup_id}": audit_data,
         })
 
+        create_household_notification(
+            user_id=user_id,
+            event="pickup_request_received",
+            metadata={
+                "pickup_id": pickup_id,
+            },
+        )
+
     except Exception:
+
+        try:
+            realtime_db.reference().update({
+                f"pickups/pickup_data/{pickup_id}": None,
+                f"pickups/requested/{pickup_id}": None,
+                f"audit/requested/{pickup_id}": None,
+            })
+        except Exception:
+            pass
 
         def rollback_household(current_data):
 
@@ -306,7 +332,10 @@ def request_pickup(
 
             return current_data
 
-        household_ref.transaction(rollback_household)
+        try:
+            household_ref.transaction(rollback_household)
+        except Exception:
+            pass
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -377,7 +406,7 @@ def get_pickup_data(payload: dict = Depends(get_current_user)):
     }
 
 @router.post("/pickup/registercode")
-def register_code(
+def pickup_register_code(
     register_data: RegisterCode,
     payload: dict = Depends(get_current_user),
 ):
@@ -654,3 +683,214 @@ async def pickup_status_stream(
 
         if listener is not None:
             listener.close()
+
+# Notifications
+@router.post("/notifications/register-device")
+def notifications_register_device(
+    request: DeviceRegistration,
+    payload: dict = Depends(get_current_user),
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("households").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "household"
+        or user_data.get("role") != "household"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    household_ref = realtime_db.reference(
+        f"households/{user_id}"
+    )
+
+    device_ref = household_ref.child("devices").child(
+        request.device_id
+    )
+
+    device_ref.update({
+        "fcm_token": request.fcm_token,
+        "platform": request.platform,
+        "is_active": True,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    return {
+    "status": True,
+    "message": "Device registered successfully",
+    "device_id": request.device_id,
+}
+
+@router.delete("/notifications/unregister-device")
+def notifications_unregister_device(
+    device_id: str,
+    payload: dict = Depends(get_current_user),
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("households").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "household"
+        or user_data.get("role") != "household"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    household_ref = realtime_db.reference(
+        f"households/{user_id}"
+    )
+
+    device_ref = household_ref.child("devices").child(device_id)
+
+    if device_ref.get() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="DEVICE_NOT_FOUND"
+        )
+
+    device_ref.delete()
+
+    return {
+        "status": True,
+        "message": "DEVICE_UNREGISTERED",
+        "device_id": device_id,
+    }
+
+@router.post("/notifications/unread")
+def get_unread_notifications(
+    payload: dict = Depends(get_current_user),
+):
+
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("households").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "household"
+        or user_data.get("role") != "household"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    notifications = get_unread_notifications(
+        user_id=user_id,
+        recipient="households",
+    )
+
+    return {
+        "status": True,
+        "message": "Unread notifications fetched successfully",
+        "notifications": notifications,
+    }
+
+@router.get("/notifications/read")
+def get_read_notification_data(
+    payload: dict = Depends(get_current_user),
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("households").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "household"
+        or user_data.get("role") != "household"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    notifications = get_read_notifications(
+        user_id=user_id,
+        recipient="households",
+    )
+
+    return {
+        "status": True,
+        "message": "Read notifications fetched successfully",
+        "notifications": notifications,
+    }
+
+@router.post("/notifications/mark-read")
+def mark_read(
+    notification_id: str,
+    payload: dict = Depends(get_current_user),
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("households").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "household"
+        or user_data.get("role") != "household"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    is_marked = mark_notification_as_read(
+        user_id=user_id,
+        recipient="households",
+        notification_id=notification_id,
+    )
+
+    if not is_marked:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="NOTIFICATION_NOT_FOUND"
+        )
+
+    return {
+        "status": True,
+        "message": "Notification marked as read successfully",
+        "notification_id": notification_id,
+    }

@@ -27,7 +27,7 @@ from app.models.admin import AdminLogin, AdminRegister, RewardPolicy
 from app.models.worker import WorkerRegister, WorkerUpdate
 
 # Authentication
-from app.auth import (
+from app.services.auth import (
     create_access_token,
     create_refresh_token,
     get_current_user,
@@ -36,7 +36,7 @@ from app.auth import (
 )
 
 # Password
-from app.hasher import hash_password, verify_password
+from app.services.hasher import hash_password, verify_password
 
 router = APIRouter()
 
