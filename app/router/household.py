@@ -46,8 +46,8 @@ from app.models.notification import DeviceRegistration
 # Notification :
 from app.services.notification import (
     create_household_notification ,
-    get_unread_notifications,
-    get_read_notifications,
+    get_unread_notifications as gun,
+    get_read_notifications as grn,
     mark_notification_as_read
 )
 
@@ -787,6 +787,8 @@ def get_unread_notifications(
 
     user = firestore_db.collection("households").document(user_id).get()
 
+
+
     if not user.exists:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -804,7 +806,7 @@ def get_unread_notifications(
             detail="INSUFFICIENT_PERMISSIONS"
         )
 
-    notifications = get_unread_notifications(
+    notifications = gun(
         user_id=user_id,
         recipient="households",
     )
@@ -840,7 +842,7 @@ def get_read_notification_data(
             detail="INSUFFICIENT_PERMISSIONS"
         )
 
-    notifications = get_read_notifications(
+    notifications = grn(
         user_id=user_id,
         recipient="households",
     )

@@ -49,6 +49,15 @@ from app.services.hasher import (
 # Point Calculation :
 from app.services.points import calculate_point
 
+# Notification :
+from app.services.notification import (
+    create_household_notification ,
+    create_worker_notification,
+    get_unread_notifications as gun,
+    get_read_notifications as grn,
+    mark_notification_as_read
+)
+
 router = APIRouter()
 
 @router.post("/login")
@@ -288,6 +297,14 @@ async def accept_pickup(
         "pickup_id": pickup_id,
         "accepted_at": accepted_at,
     }
+
+    create_household_notification(
+        user_id=household_id,
+        event="pickup_accepted",
+        metadata={
+            "pickup_id": pickup_id,
+    })
+
 
     try:
 
@@ -722,6 +739,28 @@ async def confirm_collection(
             f"audit/collected/{pickup_id}": audit_data
         })
 
+        create_household_notification(
+            user_id=household_id,
+            event="pickup_completed",
+            metadata={
+                "pickup_id": pickup_id,      
+        })
+
+        create_household_notification(
+            user_id=household_id,
+            event="reward_earned",
+            metadata={
+                "pickup_id": pickup_id,   
+                "points" : points   
+        })
+
+        create_worker_notification(
+            user_id=user_id,
+            event="collection_completed",
+            metadata={
+                "pickup_id": pickup_id,   
+        })
+
     except Exception as error:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1006,6 +1045,131 @@ async def pickup_stream(websocket: WebSocket):
         if listener is not None:
             await asyncio.to_thread(listener.close)
 
+
+# Activity :
+@router.websocket("/activity")
+async def worker_activity_stream(websocket: WebSocket):
+    await websocket.accept()
+
+    listener = None
+    receive_task = None
+    activity_task = None
+
+    try:
+        token = await asyncio.wait_for(
+            websocket.receive_text(),
+            timeout=10
+        )
+
+        payload = validate_token(
+            token=token,
+            tokentype="access"
+        )
+
+        if not payload:
+            await websocket.close(code=1008)
+            return
+
+        user_id = payload["sub"]
+
+        user = await asyncio.to_thread(
+            firestore_db.collection("workers").document(user_id).get
+        )
+
+        if not user.exists or user.to_dict().get("role") != "worker":
+            await websocket.close(code=1008)
+            return
+
+        accepted_reference = realtime_db.reference(
+            f"workers/{user_id}/accepted"
+        )
+
+        queue = asyncio.Queue(maxsize=1)
+        loop = asyncio.get_running_loop()
+
+        def enqueue_update():
+            if not queue.full():
+                queue.put_nowait(True)
+
+        def activity_listener(event):
+            loop.call_soon_threadsafe(enqueue_update)
+
+        listener = accepted_reference.listen(activity_listener)
+
+        async def receive():
+            while True:
+                message = await websocket.receive_text()
+
+                if message == "logout":
+                    return
+
+        async def activity():
+            while True:
+                await queue.get()
+
+                accepted_pickups = await asyncio.to_thread(
+                    accepted_reference.get
+                ) or {}
+
+                has_active_pickup = any(
+                    value is True
+                    for value in accepted_pickups.values()
+                )
+
+                interval = 30 if has_active_pickup else 120
+
+                await websocket.send_json({
+                    "event": "activity_changed",
+                    "has_active_pickup": has_active_pickup,
+                    "interval_seconds": interval
+                })
+
+        receive_task = asyncio.create_task(receive())
+        activity_task = asyncio.create_task(activity())
+
+        enqueue_update()
+
+        done, pending = await asyncio.wait(
+            [receive_task, activity_task],
+            return_when=asyncio.FIRST_COMPLETED
+        )
+
+        for task in pending:
+            task.cancel()
+
+        await asyncio.gather(
+            *pending,
+            return_exceptions=True
+        )
+
+        for task in done:
+            task.result()
+
+    except asyncio.TimeoutError:
+        await websocket.close(code=1008)
+
+    except WebSocketDisconnect:
+        pass
+
+    except Exception as error:
+        print(f"Worker Activity WebSocket Error: {error}")
+
+    finally:
+        for task in [receive_task, activity_task]:
+            if task and not task.done():
+                task.cancel()
+
+        await asyncio.gather(
+            *[
+                task for task in [receive_task, activity_task]
+                if task
+            ],
+            return_exceptions=True
+        )
+
+        if listener:
+            listener.close()
+        
 # Logger :
 @router.post("/log-coordinates")
 def log_coordinates(
@@ -1147,3 +1311,119 @@ def notifications_unregister_device(
         "device_id": device_id,
     }
 
+@router.post("/notifications/unread")
+def get_unread_notifications(
+    payload: dict = Depends(get_current_user),
+):
+
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("workers").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "worker"
+        or user_data.get("role") != "worker"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    notifications = gun(
+        user_id=user_id,
+        recipient="workers",
+    )
+
+    return {
+        "status": True,
+        "message": "Unread notifications fetched successfully",
+        "notifications": notifications,
+    }
+
+@router.get("/notifications/read")
+def get_read_notification_data(
+    payload: dict = Depends(get_current_user),
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("workers").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "worker"
+        or user_data.get("role") != "worker"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    notifications = grn(
+        user_id=user_id,
+        recipient="workers",
+    )
+
+    return {
+        "status": True,
+        "message": "Read notifications fetched successfully",
+        "notifications": notifications,
+    }
+
+@router.post("/notifications/mark-read")
+def mark_read(
+    notification_id: str,
+    payload: dict = Depends(get_current_user),
+):
+    user_id = payload["sub"]
+
+    user = firestore_db.collection("workers").document(user_id).get()
+
+    if not user.exists:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND"
+        )
+
+    user_data = user.to_dict() or {}
+
+    if (
+        payload.get("role") != "worker"
+        or user_data.get("role") != "worker"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INSUFFICIENT_PERMISSIONS"
+        )
+
+    is_marked = mark_notification_as_read(
+        user_id=user_id,
+        recipient="workers",
+        notification_id=notification_id,
+    )
+
+    if not is_marked:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="NOTIFICATION_NOT_FOUND"
+        )
+
+    return {
+        "status": True,
+        "message": "Notification marked as read successfully",
+        "notification_id": notification_id,
+    }

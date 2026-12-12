@@ -11,6 +11,7 @@ from app.constants.notification import (
     WORKER_NOTIFICATIONS,
     MAX_UNREAD_NOTIFICATIONS,
     MAX_READ_NOTIFICATIONS,
+    SUPPORTED_NOTIFICATION_LANGUAGES
 )
 
 def get_household_notification(event: str) -> dict:
@@ -150,6 +151,44 @@ def create_worker_notification(
         notification=notification,
         metadata=metadata,
     )
+
+def create_workers_notifications(
+    worker_ids: list[str],
+    event: str,
+    metadata: dict = None,
+) -> dict:
+
+    if not worker_ids:
+        return {}
+
+    notification = get_worker_notification(event)
+    metadata = metadata or {}
+
+    timestamp = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+    language_data = {}
+
+    for language in SUPPORTED_NOTIFICATION_LANGUAGES:
+        language_data[language] = {
+            "title": notification[language]["title"].format_map(
+                defaultdict(str, metadata)
+            ),
+            "description": notification[language]["description"].format_map(
+                defaultdict(str, metadata)
+            ),
+        }
+
+    notification_ids = {}
+
+    for worker_id in set(worker_ids):
+        notification_ids[worker_id] = create_notification(
+            user_id=worker_id,
+            recipient="workers",
+            notification=notification,
+            metadata=metadata,
+        )
+
+    return notification_ids
 
 def get_unread_notifications(
     user_id: str,

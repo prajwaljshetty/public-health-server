@@ -38,6 +38,13 @@ from app.services.auth import (
 # Password
 from app.services.hasher import hash_password, verify_password
 
+# Notification :
+from app.services.notification import (
+    create_household_notification ,
+    create_worker_notification
+
+)
+
 router = APIRouter()
 
 @router.post("/create")
@@ -680,6 +687,13 @@ def assign_pickup(
             f"pickups/requested/{pickup_id}": None,
             f"pickups/assigned/{pickup_id}": True,
             f"audit/assigned/{pickup_id}": audit_data
+        })
+
+        create_household_notification(
+            user_id=household_id,
+            event="pickup_initiated",
+            metadata={
+                "pickup_id": pickup_id,
         })
 
     except Exception as error:
