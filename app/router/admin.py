@@ -41,7 +41,7 @@ from app.services.hasher import hash_password, verify_password
 # Notification :
 from app.services.notification import (
     create_household_notification ,
-    create_worker_notification
+    create_workers_notifications
 
 )
 
@@ -692,6 +692,12 @@ def assign_pickup(
         create_household_notification(
             user_id=household_id,
             event="pickup_initiated",
+            metadata={
+                "pickup_id": pickup_id,
+        })
+
+        create_workers_notifications(
+            event="pickup_assigned",
             metadata={
                 "pickup_id": pickup_id,
         })
