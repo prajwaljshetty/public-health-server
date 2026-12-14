@@ -787,8 +787,6 @@ def get_unread_notifications(
 
     user = firestore_db.collection("households").document(user_id).get()
 
-
-
     if not user.exists:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

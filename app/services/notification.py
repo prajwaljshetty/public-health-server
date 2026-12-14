@@ -1,3 +1,6 @@
+# Push notifications :
+from firebase_admin import messaging
+from firebase_admin.exceptions import FirebaseError
 
 # UUID :
 import uuid
@@ -93,6 +96,22 @@ def get_worker_notification(event: str) -> dict:
 
     return notification
 
+def get_preferred_language(
+    user_id: str,
+    recipient: str,
+) -> str:
+
+    preferences = realtime_db.reference(
+        f"{recipient}/{user_id}/preferences"
+    ).get() or {}
+
+    language = preferences.get("language", "en")
+
+    if language not in SUPPORTED_NOTIFICATION_LANGUAGES:
+        return "en"
+
+    return language
+
 def enforce_notification_limit(
     user_id: str,
     recipient: str,
@@ -131,6 +150,78 @@ def enforce_notification_limit(
 
         del notifications[oldest_id]
 
+def send_push_notification(
+    user_id: str,
+    recipient: str,
+    notification_id: str,
+    notification: dict,
+    metadata: dict = None,
+) -> dict:
+
+    if recipient not in ("households", "workers"):
+        raise ValueError("Invalid notification recipient")
+
+    metadata = metadata or {}
+
+    devices_ref = realtime_db.reference(
+        f"{recipient}/{user_id}/devices"
+    )
+
+    devices = devices_ref.get() or {}
+
+    if not isinstance(devices, dict) or not devices:
+        return {"sent": 0, "failed": 0}
+
+    sent = 0
+    failed = 0
+
+    for device_id, device in devices.items():
+
+        if not isinstance(device, dict):
+            continue
+
+        if not device.get("is_active", False):
+            continue
+
+        token = device.get("fcm_token")
+
+        if not token:
+            continue
+
+        message = messaging.Message(
+            notification=messaging.Notification(
+                title=notification.get("title", ""),
+                body=notification.get("description", ""),
+            ),
+            data={
+                "notification_id": str(notification_id),
+                "type": str(notification.get("type", "system")),
+                "section": str(recipient),
+                **{
+                    str(key): str(value)
+                    for key, value in metadata.items()
+                },
+            },
+            token=token,
+        )
+
+        try:
+            messaging.send(message)
+            sent += 1
+
+        except messaging.UnregisteredError:
+            devices_ref.child(device_id).delete()
+            failed += 1
+
+        except FirebaseError as error:
+            print(f"FCM error for device {device_id}: {error}")
+            failed += 1
+
+    return {
+        "sent": sent,
+        "failed": failed,
+    }
+
 def create_notification(
     user_id: str,
     recipient: str,
@@ -157,9 +248,7 @@ def create_notification(
     language_data = {}
 
     for language in SUPPORTED_NOTIFICATION_LANGUAGES:
-
         language_notification = notification[language]
-
         formatter = defaultdict(str, metadata)
 
         language_data[language] = {
@@ -181,6 +270,28 @@ def create_notification(
     notification_ref.child(
         f"unread/{notification_id}"
     ).set(notification_data)
+
+
+    preferred_language = get_preferred_language(
+    user_id=user_id,
+    recipient=recipient,
+)
+
+    push_content = language_data.get(
+        preferred_language,
+        language_data.get("en", {}),
+    )
+    send_push_notification(
+        user_id=user_id,
+        recipient=recipient,
+        notification_id=notification_id,
+        notification={
+            "title": push_content.get("title", ""),
+            "description": push_content.get("description", ""),
+            "type": notification["type"],
+        },
+        metadata=metadata,
+    )
 
     return notification_id
 
