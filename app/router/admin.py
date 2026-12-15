@@ -992,3 +992,55 @@ async def tracking_stream(websocket: WebSocket):
                 task.cancel()
         if listener is not None:
             await asyncio.to_thread(listener.close)
+
+def _tracked_workers(admin_id: str) -> list[dict]:
+    """Return active pickups and latest locations for one administrator's workers."""
+    locations = realtime_db.reference("worker_locations").get() or {}
+    if not isinstance(locations, dict):
+        return []
+
+    results = []
+    for worker_user_id, location in locations.items():
+        if not isinstance(location, dict):
+            continue
+
+        pickup_id = location.get("pickup_id")
+        if not isinstance(pickup_id, str) or not pickup_id:
+            continue
+
+        worker_snapshot = firestore_db.collection("workers").document(worker_user_id).get()
+        if not worker_snapshot.exists:
+            continue
+        worker = worker_snapshot.to_dict() or {}
+        if worker.get("admin_id") != admin_id:
+            continue
+
+        pickup = realtime_db.reference(f"pickups/pickup_data/{pickup_id}").get()
+        if not isinstance(pickup, dict):
+            continue
+        household_id = pickup.get("household_id")
+        household = realtime_db.reference(f"households/{household_id}").get() or {}
+        destination = pickup.get("coordinates")
+        if (
+            not isinstance(household, dict)
+            or household.get("status") != "accepted"
+            or household.get("pickup_id") != pickup_id
+            or not isinstance(destination, dict)
+        ):
+            continue
+
+        results.append({
+            "admin_id": admin_id,
+            "worker_id": worker_user_id,
+            "worker_code": worker.get("worker_id", ""),
+            "worker_name": worker.get("user_name", ""),
+            "pickup_id": pickup_id,
+            "location": {
+                "latitude": location.get("latitude"),
+                "longitude": location.get("longitude"),
+                "accuracy": location.get("accuracy"),
+                "updated_at": location.get("updated_at"),
+            },
+            "destination": destination,
+        })
+    return results
