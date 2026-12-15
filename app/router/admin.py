@@ -731,7 +731,7 @@ def assign_pickup(
 
 @router.websocket("/pickups")
 async def pickup_stream(websocket: WebSocket):
-    print("Tracking websocket endpoint reached",flush=true)
+    print("Tracking websocket endpoint reached",flush=True)
     await websocket.accept()
 
     listener = None
