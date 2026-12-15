@@ -926,3 +926,69 @@ async def pickup_stream(websocket: WebSocket):
 
         if listener is not None:
             await asyncio.to_thread(listener.close)
+@router.websocket("/tracking")
+async def tracking_stream(websocket: WebSocket):
+    """Stream active worker locations and household destinations to an admin."""
+    await websocket.accept()
+    listener = None
+    receive_task = None
+    tracking_task = None
+
+    try:
+        token = await asyncio.wait_for(websocket.receive_text(), timeout=10)
+        payload = validate_token(token=token, tokentype="access")
+        if not payload or payload.get("role") != "admin":
+            await websocket.close(code=1008, reason="INVALID_ADMIN_TOKEN")
+            return
+
+        admin_id = payload["sub"]
+        admin = await asyncio.to_thread(
+            firestore_db.collection("admins").document(admin_id).get
+        )
+        if not admin.exists or (admin.to_dict() or {}).get("role") != "admin":
+            await websocket.close(code=1008, reason="ADMIN_NO_LONGER_EXISTS")
+            return
+
+        queue = asyncio.Queue(maxsize=1)
+        loop = asyncio.get_running_loop()
+
+        def on_location_change(_event):
+            loop.call_soon_threadsafe(
+                lambda: None if queue.full() else queue.put_nowait(True)
+            )
+
+        listener = realtime_db.reference("worker_locations").listen(on_location_change)
+
+        async def receive():
+            while True:
+                if await websocket.receive_text() == "logout":
+                    return
+
+        async def send_tracking():
+            while True:
+                await queue.get()
+                workers = await asyncio.to_thread(_tracked_workers, admin_id)
+                await websocket.send_json(workers)
+
+        queue.put_nowait(True)
+        receive_task = asyncio.create_task(receive())
+        tracking_task = asyncio.create_task(send_tracking())
+        done, pending = await asyncio.wait(
+            [receive_task, tracking_task],
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for task in done:
+            task.result()
+    except asyncio.TimeoutError:
+        await websocket.close(code=1008, reason="AUTHENTICATION_TIMEOUT")
+    except WebSocketDisconnect:
+        pass
+    finally:
+        for task in (receive_task, tracking_task):
+            if task is not None and not task.done():
+                task.cancel()
+        if listener is not None:
+            await asyncio.to_thread(listener.close)
