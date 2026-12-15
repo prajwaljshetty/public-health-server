@@ -117,3 +117,9 @@ def home():
 app.include_router(household.router, prefix="/household")
 app.include_router(worker.router, prefix="/worker")
 app.include_router(admin.router, prefix="/admin")
+
+from fastapi.routing import APIWebSocketRoute
+
+for route in app.routes:
+        if isinstance(route, APIWebSocketRoute):
+                printf("Web socket route:",route.path,flush=true)
