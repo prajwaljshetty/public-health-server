@@ -1,19 +1,14 @@
 
 # HTTP :
-from fastapi import HTTPException, status
-
 # Math :
 from math import ceil, isfinite
+
+# Exceptions :
+from app.exceptions import InternalServerError, ResourceNotFoundError
 
 # Distance Calculator :
 from .distance import calculate_road_distance
 
-
-def error(status_code: int, detail: str):
-    raise HTTPException(
-        status_code=status_code,
-        detail=detail
-    )
 
 def validate_point(point: int) -> bool:
     return (
@@ -52,9 +47,9 @@ async def calculate_point(
 ) -> dict:
 
     if not isinstance(reward_policy, dict) or not reward_policy:
-        error(
-            status.HTTP_404_NOT_FOUND,
-            "REWARD_POLICY_NOT_FOUND"
+        raise ResourceNotFoundError(
+            code="REWARD_POLICY_NOT_FOUND",
+            message="The reward policy was not found",
         )
 
     policy_type = reward_policy.get("type")
@@ -64,9 +59,9 @@ async def calculate_point(
         points = reward_policy.get("point")
 
         if validate_point(points):
-            error(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "INVALID_REWARD_POLICY"
+            raise InternalServerError(
+                code="INVALID_REWARD_POLICY",
+                message="The configured reward policy is invalid",
             )
 
         return {"points": points}
@@ -81,9 +76,9 @@ async def calculate_point(
             or not validate_coordinates(base_address)
             or not validate_coordinates(household_address)
         ):
-            error(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "INVALID_REWARD_POLICY"
+            raise InternalServerError(
+                code="INVALID_REWARD_POLICY",
+                message="The configured reward policy is invalid",
             )
 
         distance = await calculate_road_distance(
@@ -102,7 +97,7 @@ async def calculate_point(
         }
 
     else:
-        error(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "INVALID_REWARD_POLICY"
+        raise InternalServerError(
+            code="INVALID_REWARD_POLICY",
+            message="The configured reward policy is invalid",
         )

@@ -1,16 +1,16 @@
 import os
 import httpx
 
-from fastapi import HTTPException, status
+from app.exceptions import ExternalServiceError, InternalServerError
 
 async def calculate_road_distance( base_address: dict , household_address: dict ) -> float:
 
     api_key = os.getenv("GOOGLE_MAPS_API_KEY")
 
     if not api_key:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="MAPS_API_KEY_NOT_CONFIGURED"
+        raise InternalServerError(
+            code="MAPS_API_KEY_NOT_CONFIGURED",
+            message="The routing service is not configured",
         )
 
     url = "https://routes.googleapis.com/directions/v2:computeRoutes"
@@ -58,9 +58,9 @@ async def calculate_road_distance( base_address: dict , household_address: dict 
 
         if not routes:
             
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="ROAD_ROUTE_NOT_FOUND"
+            raise ExternalServiceError(
+                code="ROAD_ROUTE_NOT_FOUND",
+                message="The routing service did not return a route",
             )
 
         return routes[0]["distanceMeters"]
@@ -69,26 +69,26 @@ async def calculate_road_distance( base_address: dict , household_address: dict 
         print("Google HTTP error:", error.response.status_code)
         print("Google error details:", error.response.text)
 
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="GOOGLE_ROUTES_API_ERROR"
-        )
+        raise ExternalServiceError(
+            code="GOOGLE_ROUTES_API_ERROR",
+            message="The routing service rejected the request",
+        ) from error
 
     except httpx.RequestError as error:
         print("Google connection error:", str(error))
 
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="GOOGLE_ROUTES_CONNECTION_FAILED"
-        )
+        raise ExternalServiceError(
+            code="GOOGLE_ROUTES_CONNECTION_FAILED",
+            message="Unable to contact the routing service",
+        ) from error
 
-    except HTTPException:
+    except ExternalServiceError:
         raise
 
     except (KeyError, IndexError, ValueError) as error:
         print("Google response parsing error:", str(error))
 
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="INVALID_GOOGLE_ROUTES_RESPONSE"
-        )
+        raise ExternalServiceError(
+            code="INVALID_GOOGLE_ROUTES_RESPONSE",
+            message="The routing service returned an invalid response",
+        ) from error

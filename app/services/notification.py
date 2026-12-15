@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 # Firebase :
 from app.firebase import realtime_db
+from app.exceptions import BadRequestError
 
 # Constants :
 from app.constants.notification import (
@@ -29,16 +30,25 @@ def _get_notification_ref(
     category: str = None,
 ):
     if recipient not in ("households", "workers"):
-        raise ValueError("Invalid notification recipient")
+        raise BadRequestError(
+            code="INVALID_NOTIFICATION_RECIPIENT",
+            message="The notification recipient is invalid",
+        )
 
     if not user_id:
-        raise ValueError("Invalid user ID")
+        raise BadRequestError(
+            code="INVALID_NOTIFICATION_USER_ID",
+            message="The notification user ID is invalid",
+        )
 
     path = f"{recipient}/{user_id}/notifications"
 
     if category is not None:
         if category not in ("unread", "read"):
-            raise ValueError("Invalid notification category")
+            raise BadRequestError(
+                code="INVALID_NOTIFICATION_CATEGORY",
+                message="The notification category is invalid",
+            )
 
         path = f"{path}/{category}"
 
@@ -80,8 +90,9 @@ def get_household_notification(event: str) -> dict:
     notification = HOUSE_NOTIFICATIONS.get(event)
 
     if notification is None:
-        raise ValueError(
-            f"Unknown household notification event: {event}"
+        raise BadRequestError(
+            code="UNKNOWN_HOUSEHOLD_NOTIFICATION_EVENT",
+            message=f"Unknown household notification event: {event}",
         )
 
     return notification
@@ -90,8 +101,9 @@ def get_worker_notification(event: str) -> dict:
     notification = WORKER_NOTIFICATIONS.get(event)
 
     if notification is None:
-        raise ValueError(
-            f"Unknown worker notification event: {event}"
+        raise BadRequestError(
+            code="UNKNOWN_WORKER_NOTIFICATION_EVENT",
+            message=f"Unknown worker notification event: {event}",
         )
 
     return notification
@@ -124,7 +136,10 @@ def enforce_notification_limit(
     }
 
     if category not in limits:
-        raise ValueError("Invalid notification category")
+        raise BadRequestError(
+            code="INVALID_NOTIFICATION_CATEGORY",
+            message="The notification category is invalid",
+        )
 
     notifications_ref = _get_notification_ref(
         user_id=user_id,
@@ -159,7 +174,10 @@ def send_push_notification(
 ) -> dict:
 
     if recipient not in ("households", "workers"):
-        raise ValueError("Invalid notification recipient")
+        raise BadRequestError(
+            code="INVALID_NOTIFICATION_RECIPIENT",
+            message="The notification recipient is invalid",
+        )
 
     metadata = metadata or {}
 
@@ -232,7 +250,10 @@ def create_notification(
     metadata = metadata or {}
 
     if not isinstance(metadata, dict):
-        raise ValueError("Invalid notification metadata")
+        raise BadRequestError(
+            code="INVALID_NOTIFICATION_METADATA",
+            message="The notification metadata is invalid",
+        )
 
     notification_ref = _get_notification_ref(
         user_id=user_id,
@@ -382,7 +403,10 @@ def mark_notification_as_read(
 ) -> bool:
 
     if not notification_id:
-        raise ValueError("Invalid notification ID")
+        raise BadRequestError(
+            code="INVALID_NOTIFICATION_ID",
+            message="The notification ID is invalid",
+        )
 
     notifications_ref = _get_notification_ref(
         user_id=user_id,

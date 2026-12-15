@@ -4,7 +4,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # HTTP :
-from fastapi import Depends , HTTPException, status
+from fastapi import Depends
 
 # Date Time :
 from datetime import datetime, timedelta, timezone
@@ -14,6 +14,8 @@ import jwt
 
 # HTTP Bearer :
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from app.exceptions import AuthenticationError
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -35,9 +37,9 @@ def get_current_user(credentials : HTTPAuthorizationCredentials = Depends(securi
     payload = validate_token(token = token , tokentype = "access")
 
     if not payload :
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="INVALID_OR_EXPIRED_ACCESS_TOKEN",
+        raise AuthenticationError(
+            code="INVALID_OR_EXPIRED_ACCESS_TOKEN",
+            message="The access token is invalid or expired",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -50,9 +52,9 @@ def get_refresh_token( credentials : HTTPAuthorizationCredentials = Depends(secu
     payload = validate_token(token = token , tokentype = "refresh")
 
     if not payload :
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="INVALID_OR_EXPIRED_REFRESH_TOKEN",
+        raise AuthenticationError(
+            code="INVALID_OR_EXPIRED_REFRESH_TOKEN",
+            message="The refresh token is invalid or expired",
             headers={"WWW-Authenticate": "Bearer"},
         )
 

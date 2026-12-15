@@ -307,11 +307,11 @@ def get_workers(
 
     workers = []
 
-    workers = firestore_db.collection("workers").where(
+    worker_docs = firestore_db.collection("workers").where(
         filter=FieldFilter("admin_id", "==", user_id)
     ).stream()
 
-    for document in workers:
+    for document in worker_docs:
         worker_data = document.to_dict() or {}
 
         workers.append({
